@@ -20,6 +20,7 @@ from origin_sciplot.xrd_semantics import (  # noqa: E402
     GSAS_II_POWDER_CSV,
     GSAS_II_PUBLICATION_CSV,
     XrdSemanticError,
+    _column_profiles,
     detect_xrd_source_profile,
     propose_xrd_semantics,
 )
@@ -28,6 +29,36 @@ SOURCE_HASH = "b" * 64
 WINDOWS_SEPARATOR = chr(92)
 WINDOWS_SOURCE_PATH = WINDOWS_SEPARATOR.join(("C:", "data", "xrd.csv"))
 WINDOWS_SOURCE_PATH_OTHER = WINDOWS_SEPARATOR.join(("D:", "another-machine", "same-data.csv"))
+
+
+def test_numeric_scan_preserves_blanks_and_unrecognized_values_without_rendering_dense_columns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = _loaded(
+        {
+            "2Theta": [" 15 ", "16", "17.5", "18", "19", "21", "22"],
+            "Intensity": [0, 2, 4, 8, 2, 1, 0],
+            "Optional": [pd.NA, "  ", None, "", "0", "1.25", "excluded"],
+            "Empty": [None] * 7,
+        }
+    )
+    before = table.frame.copy(deep=True)
+    convert = pd.Series.astype
+
+    def observe(series, dtype, *args, **kwargs):
+        if dtype == "string":
+            assert series.name not in {"2Theta", "Intensity"}
+        return convert(series, dtype, *args, **kwargs)
+
+    monkeypatch.setattr(pd.Series, "astype", observe)
+    profiles = _column_profiles(table)
+    assert [(p.numeric_count, p.nonempty_count, p.minimum, p.maximum) for p in profiles] == [
+        (7, 7, 15.0, 22.0),
+        (7, 7, 0.0, 8.0),
+        (2, 3, 0.0, 1.25),
+        (0, 0, None, None),
+    ]
+    pd.testing.assert_frame_equal(table.frame, before)
 
 
 def _loaded(

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "source_policy": "curated EditaPlot runtime; caches, tests, builds, outputs, binaries, and local paths excluded",
-  "file_count": 473,
+  "file_count": 474,
   "files": [
     {
       "path": "LICENSE",
@@ -50,8 +50,8 @@
     },
     {
       "path": "src/origin_sciplot/data_loader.py",
-      "size_bytes": 11198,
-      "sha256": "a1af3b5ce18766d3d792afc0d5fa2df0dd272302bd768b459f3708f7fc79efc1"
+      "size_bytes": 11093,
+      "sha256": "030ecca1a2c2c1e283b5179aa91de11395acfa533da01fac38ad4759ed912f26"
     },
     {
       "path": "src/origin_sciplot/event_raster.py",
@@ -280,8 +280,8 @@
     },
     {
       "path": "src/origin_sciplot/scientific_workflow.py",
-      "size_bytes": 245253,
-      "sha256": "104341e7f5da1bf8527cb8d8d4bb6a220b6f15ed113a611f36abe7043b5daa70"
+      "size_bytes": 244878,
+      "sha256": "8ce6741048a5861d0ced5dac842798c4cb2e76d17c2466cc001d9f67b872bdb0"
     },
     {
       "path": "src/origin_sciplot/semantic_analysis.py",
@@ -404,9 +404,14 @@
       "sha256": "627fad6da4bd47ceab80abf9b8073777edb3c32681bd62c9b8ed6c68f04fbdf3"
     },
     {
+      "path": "src/origin_sciplot/xrd_coordinates.py",
+      "size_bytes": 2073,
+      "sha256": "40e8a8d3cb62a5b946552b645b83740404c155d61bd089a534d4ebc0f336800e"
+    },
+    {
       "path": "src/origin_sciplot/xrd_semantics.py",
-      "size_bytes": 22003,
-      "sha256": "9398eb115a11efd638a83fcc64df2294e77b4879fdc7a08345a41582c9052823"
+      "size_bytes": 23030,
+      "sha256": "1f80033551308e53de9c1bd058a811623a98b4ba4d9a2a94f1fd8469eebe9411"
     },
     {
       "path": "templates/bar/data_contract.md",
@@ -2320,8 +2325,8 @@
     },
     {
       "path": "templates/xrd/data_contract.md",
-      "size_bytes": 1260,
-      "sha256": "093f6478a4d5281c7407defec65aec6381ef4879ead74e49c30ea9549e9f7f01"
+      "size_bytes": 1723,
+      "sha256": "175052cbb21d7d1ffca718fcf1f039fa7b6d3ba1de61b9992483fc6f6a73c6df"
     },
     {
       "path": "templates/xrd/data_template.csv",

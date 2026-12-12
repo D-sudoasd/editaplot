@@ -23,6 +23,99 @@ def _write(path: Path, lines: list[str]) -> bytes:
     return path.read_bytes()
 
 
+@pytest.mark.parametrize(
+    ("header", "title"),
+    [
+        ("x, Q (A-1)", "Q (A-1)"),
+        ("x, d-space (A)", "d-space (A)"),
+        ("x, TOF (msec)", "TOF (msec)"),
+        ("x, E (keV)", "E (keV)"),
+        ("x, 2theta (deg)", "2θ (deg)"),
+        ("X (Q, nm⁻¹)", "Q (nm⁻¹)"),
+        ("X (2theta)", "2θ"),
+        ("X (2θ, °)", "2θ (°)"),
+        ("x, ?", "x, ?"),
+    ],
+)
+def test_publication_preserves_declared_coordinate_and_diagnostics(
+    tmp_path: Path, header: str, title: str,
+) -> None:
+    source = tmp_path / "publication.csv"
+    before = _write(
+        source,
+        [
+            f'used,"{header}",obs,calc,bkg,diff,diff/sigma,excluded,Axis-limits',
+            "1,20,101,99,12,-48,0.2,0,20",
+            "0,21,115,113,13,-47,0.3,1,23",
+            "1,22,120,118,13,-46,0.1,0",
+            "1,23,119,118,13,-45,0.2,0",
+        ],
+    )
+    result = prepare_scientific(source, "xrd")
+    assert result.plot_spec.x_column == header
+    assert result.plot_spec.x_title == title
+    assert result.plot_spec.source_profile == "gsas_ii_publication_csv"
+    assert not result.requires_confirmation
+    assert dict(result.assignments)["excluded"] == "support"
+    assert dict(result.assignments)["used"] == "support"
+    assert dict(result.assignments)["diff"] == "difference"
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("kind", "title"), [("PXC", "2θ"), ("PNT", "TOF"), ("PXE", "E"), ("unknown", "x")]
+)
+def test_powder_csv_distinguishes_instrument_coordinates(
+    tmp_path: Path, kind: str, title: str,
+) -> None:
+    source = tmp_path / "powder.csv"
+    _write(
+        source,
+        [
+            '"Histogram","PWDR example"',
+            f'"Instparm: Type","{kind}"',
+            "x,y_obs,weight,y_calc,y_bkg,Q",
+            "1,3,1,1,0,3",
+            "2,5,1,2,0,2",
+            "3,8,1,3,0,1",
+        ],
+    )
+    assert prepare_scientific(source, "xrd").plot_spec.x_title == title
+
+
+def test_weighted_residual_is_never_the_publication_difference(tmp_path: Path) -> None:
+    source = tmp_path / "publication.csv"
+    _write(
+        source,
+        [
+            'used,"x, 2theta (deg)",obs,calc,bkg,diff,diff/σ',
+            "1,20,101,99,12,-48,0.2",
+            "1,21,115,113,13,-47,0.3",
+            "1,22,120,118,13,-46,0.1",
+        ],
+    )
+    assignments = dict(prepare_scientific(source, "xrd").assignments)
+    assert assignments["diff"] == "difference"
+    assert assignments["diff/σ"] == "support"
+
+
+def test_ordinary_scan_only_profiles_numeric_values_once(tmp_path: Path, monkeypatch) -> None:
+    from origin_sciplot import xrd_semantics
+
+    source = tmp_path / "scan.csv"
+    _write(source, ["2Theta,Intensity", "20,101", "21,115", "22,120"])
+    original = xrd_semantics._column_profiles
+    calls = []
+
+    def record(loaded):
+        calls.append(loaded.source_sha256)
+        return original(loaded)
+
+    monkeypatch.setattr(xrd_semantics, "_column_profiles", record)
+    assert prepare_scientific(source, "xrd").plot_spec.plot_kind == "line"
+    assert len(calls) == 1
+
+
 def test_xrd_mapping_ui_exposes_refinement_and_nonrendering_roles() -> None:
     options = role_options("xrd")
     keys = tuple(key for key, _label, _unique in options)

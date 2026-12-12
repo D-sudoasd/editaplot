@@ -13,6 +13,8 @@ from typing import Literal
 
 import pandas as pd
 
+from .xrd_coordinates import is_publication_x
+
 SourceFormat = Literal["csv", "txt", "xls", "xlsx"]
 SUPPORTED_TABLE_SUFFIXES = frozenset({".csv", ".txt", ".xls", ".xlsx"})
 
@@ -118,13 +120,7 @@ def _gsas_header_profile(rows: list[list[str]]) -> tuple[int, str] | None:
                 return index, "gsas_ii_powder_csv"
 
         publication_required = {"used", "obs", "calc", "bkg", "diff"}
-        has_x = any(
-            header_value == "x"
-            or header_value.startswith("x2")
-            or header_value.startswith("xq")
-            for header_value in tokens
-        )
-        if publication_required.issubset(token_set) and has_x:
+        if publication_required.issubset(token_set) and any(is_publication_x(value) for value in row):
             return index, "gsas_ii_publication_csv"
     return None
 

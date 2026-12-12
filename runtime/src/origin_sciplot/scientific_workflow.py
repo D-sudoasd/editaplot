@@ -44,6 +44,7 @@ from .shap_composite import (
 )
 from .shap_dashboard import DASHBOARD_MODES, ShapDashboardPlan, build_dashboard_plan
 from .time_frequency import TimeFrequencyPlan, build_time_frequency_plan
+from .xrd_coordinates import xrd_axis_title
 from .xrd_semantics import (
     GSAS_II_PUBLICATION_CSV,
     XrdSemanticError,
@@ -1591,18 +1592,9 @@ def _standard_line_axis_titles(
     x_column: str,
     series_columns: list[str],
 ) -> tuple[str, str]:
+    if template_id == "xrd":
+        return xrd_axis_title(x_column), "Intensity (a.u.)"
     x_unit = _physical_unit(x_column)
-    if template_id == "xrd" and x_unit and "," in x_unit:
-        # GSAS-II Publication headers commonly use ``X (2theta, deg)``.
-        # ``2theta`` describes the coordinate rather than its unit, so retain
-        # only the final, recognized angular unit in the public axis title.
-        coordinate_hint, candidate_unit = x_unit.rsplit(",", maxsplit=1)
-        if "2theta" in _canonical(coordinate_hint) and _canonical(candidate_unit) in {
-            "deg",
-            "degree",
-            "degrees",
-        }:
-            x_unit = candidate_unit.strip()
     unit_suffix = f" ({_format_unit(x_unit)})" if x_unit else ""
     if template_id in {"cv", "lsv"}:
         x_title = f"Potential{unit_suffix}"
@@ -1619,8 +1611,6 @@ def _standard_line_axis_titles(
         x_title = f"Energy{unit_suffix}"
         y_title = series_columns[0] if len(series_columns) == 1 else "Absorption signal"
         return x_title, y_title
-    if template_id == "xrd":
-        return f"2θ{unit_suffix}", "Intensity (a.u.)"
     if template_id == "scatter":
         return x_column, series_columns[0] if len(series_columns) == 1 else "Response"
     return x_column, series_columns[0] if len(series_columns) == 1 else "Value"
@@ -1667,6 +1657,7 @@ def _automatic_xrd_mapping(loaded: LoadedTable) -> _AutoMapping:
         "statistical_weight": "support",
         "alternative_q_coordinate": "support",
         "fit_mask": "support",
+        "exclusion_mask": "support",
         "weighted_residual_diagnostic": "support",
         "upstream_axis_limits": "support",
         "phase_tick_position_control": "support",
@@ -3605,6 +3596,7 @@ def _build_xrd_spec(
     assignments: dict[str, str],
     plot_mode: str,
     source_profile: str,
+    metadata: tuple[tuple[str, str], ...] = (),
 ) -> tuple[ScientificPlotSpec, tuple[str, ...]]:
     """Freeze ordinary or Rietveld XRD without deriving scientific values."""
 
@@ -3721,11 +3713,7 @@ def _build_xrd_spec(
             x_column=x_column,
             category_column=None,
             series=series,
-            x_title=_standard_line_axis_titles(
-                "xrd",
-                x_column,
-                [observed_column],
-            )[0],
+            x_title=xrd_axis_title(x_column, metadata),
             y_title="Intensity (a.u.)",
             y2_title=None,
             x_scale="linear",
@@ -6316,6 +6304,7 @@ def _build_plot_spec(
     plot_mode: str,
     *,
     source_profile: str | None = None,
+    xrd_metadata: tuple[tuple[str, str], ...] = (),
 ) -> tuple[ScientificPlotSpec, tuple[str, ...]]:
     if template_id == "event_raster":
         return _build_event_raster_spec(frame, assignments)
@@ -6331,6 +6320,7 @@ def _build_plot_spec(
             assignments,
             plot_mode,
             source_profile or "ordinary_xrd",
+            xrd_metadata,
         )
     if template_id == "trajectory3d":
         return _build_trajectory3d_spec(frame, assignments)
@@ -6471,6 +6461,7 @@ def prepare_scientific(
         assignments,
         plot_mode,
         source_profile=source_profile,
+        xrd_metadata=loaded.metadata if template_id == "xrd" else (),
     )
 
     warnings = list(automatic.warnings if column_mapping is None else ())

@@ -22,6 +22,7 @@ from .semantic_contract import (
     SemanticDataItem,
     SemanticProposal,
 )
+from .xrd_coordinates import is_publication_x
 
 XrdSourceProfile = Literal[
     "gsas_ii_powder_csv",
@@ -181,7 +182,7 @@ _REFINEMENT_MARKERS = (
 def _canonical(value: object) -> str:
     text = unicodedata.normalize("NFKC", str(value)).casefold()
     text = text.replace("2θ", "2theta").replace("θ", "theta")
-    text = text.replace("−", "-")
+    text = text.replace("−", "-").replace("σ", "sigma")
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text)
 
 
@@ -189,21 +190,31 @@ def _column_profiles(loaded: LoadedTable) -> tuple[_ColumnProfile, ...]:
     profiles: list[_ColumnProfile] = []
     for index, column in enumerate(loaded.columns):
         raw = loaded.frame[column]
-        text = raw.astype("string").str.strip()
-        nonempty = text.notna() & text.ne("")
-        numeric = pd.to_numeric(raw.where(nonempty), errors="coerce")
-        valid = numeric.notna()
-        values = numeric.loc[valid]
+        if raw.dtype.kind in "biufOUS":
+            numeric = pd.to_numeric(raw, errors="coerce")
+            numeric_count = int(numeric.count())
+            nonempty_count = numeric_count
+            # Only failed conversions can contain a blank or a note. Keep
+            # those cases distinct without formatting every measured value.
+            if numeric_count < len(raw):
+                other = raw.loc[numeric.isna()].astype("string").str.strip()
+                nonempty_count += int(other.ne("").sum())
+        else:
+            text = raw.astype("string").str.strip()
+            nonempty = text.notna() & text.ne("")
+            nonempty_count = int(nonempty.sum())
+            numeric = pd.to_numeric(raw.where(nonempty), errors="coerce")
+            numeric_count = int(numeric.count())
         profiles.append(
             _ColumnProfile(
                 column=column,
                 index=index,
                 canonical=_canonical(column),
-                numeric_count=int(valid.sum()),
-                nonempty_count=int(nonempty.sum()),
+                numeric_count=numeric_count,
+                nonempty_count=nonempty_count,
                 total_count=len(raw),
-                minimum=float(values.min()) if not values.empty else None,
-                maximum=float(values.max()) if not values.empty else None,
+                minimum=float(numeric.min()) if numeric_count else None,
+                maximum=float(numeric.max()) if numeric_count else None,
             )
         )
     return tuple(profiles)
@@ -221,8 +232,8 @@ def _matches_alias(canonical: str, aliases: frozenset[str]) -> bool:
     )
 
 
-def _is_publication_x(canonical: str) -> bool:
-    return canonical in _X_ALIASES or canonical.startswith(("x2theta", "xq", "xd", "xtof"))
+def _is_publication_x(column: str) -> bool:
+    return _canonical(column) in _X_ALIASES or is_publication_x(column)
 
 
 def _is_ordinary_series(canonical: str) -> bool:
@@ -276,10 +287,10 @@ def _unique_role(
 
 
 def _has_signature(
-    profiles: tuple[_ColumnProfile, ...],
+    headers: tuple[str, ...],
     aliases: tuple[frozenset[str], ...],
 ) -> bool:
-    return all(bool(_profile_by_alias(profiles, group)) for group in aliases)
+    return all(any(_matches_alias(header, group) for header in headers) for group in aliases)
 
 
 def detect_xrd_source_profile(loaded: LoadedTable) -> XrdSourceProfile:
@@ -287,9 +298,11 @@ def detect_xrd_source_profile(loaded: LoadedTable) -> XrdSourceProfile:
 
     if loaded.source_profile in {GSAS_II_POWDER_CSV, GSAS_II_PUBLICATION_CSV}:
         return loaded.source_profile
-    profiles = _column_profiles(loaded)
+    # Classification only depends on headers. Defer the full numeric scan to
+    # proposal generation, which needs density and ranges to validate roles.
+    headers = tuple(_canonical(column) for column in loaded.columns)
     powder_signature = _has_signature(
-        profiles,
+        headers,
         (
             frozenset({"x"}),
             frozenset({"yobs"}),
@@ -301,14 +314,13 @@ def detect_xrd_source_profile(loaded: LoadedTable) -> XrdSourceProfile:
     )
     if powder_signature:
         return GSAS_II_POWDER_CSV
-    publication_difference = [
-        profile
-        for profile in _profile_by_alias(profiles, _DIFFERENCE_ALIASES)
-        if not _matches_alias(profile.canonical, _DIFF_SIGMA_ALIASES)
-    ]
+    publication_difference = any(
+        _matches_alias(header, _DIFFERENCE_ALIASES) and not _matches_alias(header, _DIFF_SIGMA_ALIASES)
+        for header in headers
+    )
     publication_signature = (
         _has_signature(
-            profiles,
+            headers,
             (
                 _USED_ALIASES,
                 _OBSERVED_ALIASES,
@@ -316,12 +328,12 @@ def detect_xrd_source_profile(loaded: LoadedTable) -> XrdSourceProfile:
                 _BACKGROUND_ALIASES,
             ),
         )
-        and bool(publication_difference)
-        and any(_is_publication_x(profile.canonical) for profile in profiles)
+        and publication_difference
+        and any(_is_publication_x(column) for column in loaded.columns)
     )
     if publication_signature:
         return GSAS_II_PUBLICATION_CSV
-    if any(profile.canonical in _REFINEMENT_MARKERS for profile in profiles):
+    if any(header in _REFINEMENT_MARKERS for header in headers):
         return "generic_rietveld"
     return "ordinary_xrd"
 
@@ -416,7 +428,7 @@ def _role_map(
     ambiguities: list[SemanticAmbiguity] = []
 
     if profile_kind == GSAS_II_PUBLICATION_CSV:
-        x_candidates = [profile for profile in profiles if _is_publication_x(profile.canonical)]
+        x_candidates = [profile for profile in profiles if _is_publication_x(profile.column)]
         if len(x_candidates) != 1:
             raise XrdSemanticError(
                 "xrd_required_role_missing" if not x_candidates else "xrd_role_ambiguous",
@@ -585,8 +597,13 @@ def _role_map(
         (_DIFF_SIGMA_ALIASES, "weighted_residual_diagnostic", DataDisposition.RETAIN_NOT_RENDER),
         (_AXIS_LIMIT_ALIASES, "upstream_axis_limits", DataDisposition.SUPPORT_ONLY),
     )
+    if profile_kind == GSAS_II_PUBLICATION_CSV:
+        support_roles += ((frozenset({"excluded"}), "exclusion_mask", DataDisposition.SUPPORT_ONLY),)
     for aliases, role, disposition in support_roles:
-        matches = _profile_by_alias(profiles, aliases)
+        matches = (
+            [profile for profile in profiles if profile.canonical in aliases]
+            if role == "exclusion_mask" else _profile_by_alias(profiles, aliases)
+        )
         if len(matches) > 1:
             raise XrdSemanticError(
                 "xrd_role_ambiguous",
